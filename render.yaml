@@ -3,10 +3,12 @@ services:
     name: king-of-diamonds-server
     runtime: node
     plan: starter
-    buildCommand: npm install && npx prisma generate && npm run build -w shared && npm run build -w server
-    startCommand: npm run start -w server
+    buildCommand: npm install --include=dev && npx prisma generate && npm run build -w shared && npm run build -w server
+    startCommand: npx prisma db push --skip-generate && npm run start -w server
     healthCheckPath: /health
     envVars:
+      - key: NODE_VERSION
+        value: "22"
       - key: NODE_ENV
         value: production
       - key: DATABASE_URL
@@ -33,5 +35,7 @@ services:
         value: "4500"
       - key: RESULT_DURATION_MS
         value: "5000"
+      - key: COUNTDOWN_MS
+        value: "3000"
       - key: DEV_AUTH
         value: "false"

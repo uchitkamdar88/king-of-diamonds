@@ -154,7 +154,11 @@ king-of-diamonds/
 ├── scripts/
 │   ├── cookie-jar.mts       # Cookie jar helper for Node smoke tests
 │   └── smoke.mts            # Live HTTP + multi-socket E2E smoke test suite
+├── Dockerfile               # Single-container full-stack production build
+├── .dockerignore            # Docker build context exclusions
+├── .nvmrc / .node-version   # Pinned Node.js 22 LTS for hosts & local dev
 ├── docker-compose.yml       # Local PostgreSQL 16 service
+├── vercel.json              # Vercel root frontend deploy config (default root ".")
 ├── netlify.toml             # Netlify frontend build, redirects & headers
 ├── railway.json             # Railway backend build & healthcheck config
 ├── render.yaml              # Render backend blueprint
@@ -339,31 +343,42 @@ npx prisma migrate deploy
 
 ### 2. Backend → Render (or Railway)
 
-Both [render.yaml](render.yaml) and [railway.json](railway.json) are ready to use for a **single persistent Node.js instance**:
+Both [render.yaml](render.yaml) and [railway.json](railway.json) are configured for direct Git deployment of a **single persistent Node.js instance** (includes `--include=dev` so TypeScript builds even with `NODE_ENV=production`, and runs `npx prisma db push --skip-generate` automatically on startup):
 
-- **Build command:** `npm install && npx prisma generate && npm run build -w shared && npm run build -w server`
-- **Start command:** `npm run start -w server`
+- **Build command:** `npm install --include=dev && npx prisma generate && npm run build -w shared && npm run build -w server`
+- **Start command:** `npx prisma db push --skip-generate && npm run start -w server`
 - **Health check path:** `/health`
 - **Required env vars:** `NODE_ENV=production`, `DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET`, `CLIENT_URL`, `SERVER_URL`, `DEV_AUTH=false`
 
 ### 3. Frontend → Vercel
 
-Uses [client/vercel.json](client/vercel.json) (includes SPA rewrites, security headers, and immutable asset caching):
+Works straight from Git with **either** default Root Directory `.` (uses root [vercel.json](vercel.json)) **or** Root Directory `client` (uses [client/vercel.json](client/vercel.json)) — both include SPA rewrites, security headers, and immutable asset caching:
 
-- **Root Directory:** `client`
-- **Install Command:** `cd .. && npm install`
-- **Build Command:** `cd .. && npm run build -w shared && npm run build -w client`
-- **Output Directory:** `dist`
+- **Default Root Directory (`.`):**
+  - Install: `npm install --include=dev`
+  - Build: `npm run build -w shared && npm run build -w client`
+  - Output: `client/dist`
 - **Env vars:** `VITE_SERVER_URL=https://YOUR-BACKEND-DOMAIN`, `VITE_GOOGLE_CLIENT_ID=...`
 
 ### 4. Frontend → Netlify
 
-Uses root [netlify.toml](netlify.toml) (includes SPA fallback redirects, security headers, and immutable asset caching):
+Uses root [netlify.toml](netlify.toml) directly from Git (Node 22, SPA fallback redirects, security headers, and immutable asset caching):
 
 - **Base Directory:** `.`
 - **Build Command:** `npm run build -w shared && npm run build -w client`
 - **Publish Directory:** `client/dist`
 - **Env vars:** `VITE_SERVER_URL=https://YOUR-BACKEND-DOMAIN`, `VITE_GOOGLE_CLIENT_ID=...`
+
+### 5. Single-Container Option → Docker (Render / Railway / Fly.io / VPS)
+
+To deploy **both** the React frontend and persistent Express + Socket.IO server together on **one HTTPS domain** (eliminating cross-site cookie restrictions), use the included [Dockerfile](Dockerfile):
+
+```bash
+docker build --build-arg VITE_GOOGLE_CLIENT_ID=YOUR_CLIENT_ID -t king-of-diamonds .
+docker run -p 3001:3001 --env-file server/.env king-of-diamonds
+```
+
+Set `CLIENT_URL` and `SERVER_URL` to the same HTTPS URL (e.g., `https://your-app.railway.app`) and leave `VITE_SERVER_URL=""` for same-origin requests.
 
 ---
 
