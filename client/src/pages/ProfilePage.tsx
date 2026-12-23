@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArenaBackground } from "../components/ArenaBackground";
 import { ConnectionIndicator } from "../components/ConnectionIndicator";
@@ -12,6 +13,22 @@ export function ProfilePage() {
   const { user, authLoading } = useRequireAuth();
   const navigate = useNavigate();
   const setUser = useAppStore((s) => s.setUser);
+  const setNotice = useAppStore((s) => s.setNotice);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .me()
+      .then((res) => {
+        if (!cancelled) setUser(res.user);
+      })
+      .catch(() => {
+        /* useRequireAuth handles redirect if expired */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [setUser]);
 
   if (authLoading || !user) {
     return (
@@ -58,10 +75,15 @@ export function ProfilePage() {
               full
               variant="ghost"
               onClick={async () => {
-                await api.logout();
-                disconnectSocket();
-                setUser(null);
-                navigate("/login");
+                try {
+                  await api.logout();
+                } catch {
+                  setNotice("Signed out locally.");
+                } finally {
+                  disconnectSocket();
+                  setUser(null);
+                  navigate("/login");
+                }
               }}
             >
               Sign out

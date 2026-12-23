@@ -98,27 +98,43 @@ export class Matchmaker {
       room.addHuman(b);
     }
     if (fillAI) room.fillAIIfNeeded(true);
-    this.maybePromote(room);
+    this.maybePromote(room, fillAI);
+  }
+
+  clearRoomTimer(roomId: string): void {
+    const t = this.roomTimers.get(roomId);
+    if (t) {
+      clearTimeout(t);
+      this.roomTimers.delete(roomId);
+    }
   }
 
   private scheduleRoomMatchTimeout(room: GameRoom): void {
     if (this.roomTimers.has(room.roomId)) return;
     const t = setTimeout(() => {
       this.roomTimers.delete(room.roomId);
-      if (room.status === "MATCHMAKING") {
+      if (room.status === "MATCHMAKING" && room.humanCount() > 0) {
         room.fillAIIfNeeded(true);
-        this.maybePromote(room);
+        this.maybePromote(room, true);
       }
     }, config.matchmakingTimeoutMs);
     this.roomTimers.set(room.roomId, t);
   }
 
-  private maybePromote(room: GameRoom): void {
-    if (room.players.length >= room.settings.maxPlayers) {
+  private maybePromote(room: GameRoom, forceStart = false): void {
+    if (room.humanCount() >= room.settings.maxPlayers || forceStart) {
       const t = this.roomTimers.get(room.roomId);
       if (t) {
         clearTimeout(t);
         this.roomTimers.delete(room.roomId);
+      }
+      if (forceStart) {
+        room.fillAIIfNeeded(true);
+      }
+      if (room.players.length < 2) {
+        room.status = "LOBBY";
+        room.broadcast();
+        return;
       }
       room.players.forEach((p) => {
         if (!p.isAI) p.ready = true;

@@ -17,6 +17,10 @@ class SoundManager {
   private listeners = new Set<Listener>();
   private ctx: AudioContext | null = null;
 
+  isEnabled() {
+    return this.enabled;
+  }
+
   setEnabled(on: boolean) {
     this.enabled = on;
   }

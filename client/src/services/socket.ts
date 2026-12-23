@@ -14,7 +14,10 @@ export function getSocket() {
 }
 
 export function connectSocket() {
-  if (socket?.connected) return socket;
+  if (socket) {
+    if (!socket.connected) socket.connect();
+    return socket;
+  }
   const store = useAppStore.getState();
   store.setConnection("connecting");
 
@@ -25,6 +28,7 @@ export function connectSocket() {
     reconnection: true,
     reconnectionAttempts: 20,
     reconnectionDelay: 800,
+    reconnectionDelayMax: 4000,
   });
 
   socket.on("connect", () => {
@@ -123,31 +127,54 @@ function s(): TypedSocket {
   return socket!;
 }
 
+const ACK_TIMEOUT_MS = 8000;
+
+function emitWithAck<T extends { ok: boolean; error?: string }>(
+  fn: (resolve: (res: T) => void) => void,
+): Promise<T> {
+  return new Promise<T>((resolve) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve({ ok: false, error: "Request timed out. Check your connection." } as T);
+      }
+    }, ACK_TIMEOUT_MS);
+    fn((res) => {
+      if (!settled) {
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(res);
+      }
+    });
+  });
+}
+
 export const gameApi = {
   createRoom: (settings: RoomSettings) =>
-    new Promise<{ ok: boolean; error?: string; roomCode?: string }>((resolve) => {
+    emitWithAck<{ ok: boolean; error?: string; roomCode?: string }>((resolve) => {
       s().emit("room:create", { settings }, resolve);
     }),
   joinRoom: (roomCode: string) =>
-    new Promise<{ ok: boolean; error?: string }>((resolve) => {
+    emitWithAck<{ ok: boolean; error?: string }>((resolve) => {
       s().emit("room:join", { roomCode }, resolve);
     }),
   leaveRoom: () => s().emit("room:leave"),
   setReady: (ready: boolean) => s().emit("player:ready", { ready }),
   startGame: () =>
-    new Promise<{ ok: boolean; error?: string }>((resolve) => {
+    emitWithAck<{ ok: boolean; error?: string }>((resolve) => {
       s().emit("game:start", resolve);
     }),
   rematch: () =>
-    new Promise<{ ok: boolean; error?: string }>((resolve) => {
+    emitWithAck<{ ok: boolean; error?: string }>((resolve) => {
       s().emit("game:rematch", resolve);
     }),
   submitChoice: (choice: number) =>
-    new Promise<{ ok: boolean; error?: string }>((resolve) => {
+    emitWithAck<{ ok: boolean; error?: string }>((resolve) => {
       s().emit("choice:submit", { choice }, resolve);
     }),
   joinMatchmaking: () =>
-    new Promise<{ ok: boolean; error?: string }>((resolve) => {
+    emitWithAck<{ ok: boolean; error?: string }>((resolve) => {
       s().emit("matchmaking:join", resolve);
     }),
   cancelMatchmaking: () => s().emit("matchmaking:cancel"),

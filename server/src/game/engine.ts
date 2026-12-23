@@ -106,7 +106,7 @@ export function determineWinners(
     return {
       winnerIds: [],
       perfectHit: false,
-      tieBreak: "No valid choices — round is void.",
+      tieBreak: "No valid choices — all active players lose 1 point.",
     };
   }
 

@@ -87,7 +87,9 @@ export class GameRoom {
   lastTarget: number | null = null;
   lastWinnerChoice: number | null = null;
   humanChoiceHistory: number[] = [];
+  private aiChoiceHistory = new Map<string, number[]>();
   persistedGameId: string | null = null;
+  private persistStartPromise: Promise<void> | null = null;
   rematchVotes = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private aiTimers: ReturnType<typeof setTimeout>[] = [];
@@ -238,7 +240,9 @@ export class GameRoom {
       this.io.in(input.socketId).socketsJoin(this.roomId);
     }
     this.syncHostFlags();
-    this.fillAIIfNeeded(false);
+    if (this.status === "LOBBY") {
+      this.fillAIIfNeeded(false);
+    }
     this.broadcast();
     return player;
   }
@@ -271,7 +275,7 @@ export class GameRoom {
 
   fillAIIfNeeded(force: boolean): void {
     if (!this.settings.aiFill) return;
-    if (!force && this.status !== "LOBBY" && this.status !== "MATCHMAKING") return;
+    if (!force && this.status !== "LOBBY") return;
     let idx = 0;
     while (this.players.length < this.settings.maxPlayers) {
       const spec = AI_ROSTER[idx % AI_ROSTER.length];
@@ -367,6 +371,7 @@ export class GameRoom {
     if (this.status === "COUNTDOWN" || this.status === "IN_GAME") {
       p.eliminated = true;
       p.reconnectUntil = null;
+      if (p.isHost) this.transferHost();
       this.broadcast();
 
       if (this.phase === "CHOOSING" && this.activePlayers().every((pl) => pl.locked)) {
@@ -412,6 +417,15 @@ export class GameRoom {
     this.io.in(socketId).socketsJoin(this.roomId);
     this.io.to(this.roomId).emit("player:reconnect", { playerId: p.id });
     this.broadcast();
+    if (this.phaseEndsAt && (this.phase === "COUNTDOWN" || this.phase === "CHOOSING")) {
+      const now = Date.now();
+      const remainingSeconds = Math.max(0, Math.ceil((this.phaseEndsAt - now) / 1000));
+      this.io.to(socketId).emit("game:countdown", {
+        seconds: remainingSeconds,
+        endsAt: this.phaseEndsAt,
+        serverNow: now,
+      });
+    }
     return true;
   }
 
@@ -453,7 +467,7 @@ export class GameRoom {
   }
 
   startGame(): void {
-    this.fillAIIfNeeded(false);
+    this.fillAIIfNeeded(this.status === "MATCHMAKING");
     this.status = "COUNTDOWN";
     this.phase = "COUNTDOWN";
     this.currentRound = 0;
@@ -461,6 +475,9 @@ export class GameRoom {
     this.lastAverage = null;
     this.lastTarget = null;
     this.lastWinnerChoice = null;
+    this.humanChoiceHistory = [];
+    this.aiChoiceHistory.clear();
+    this.rematchVotes.clear();
     this.players.forEach((p) => {
       p.score = 0;
       p.eliminated = false;
@@ -468,18 +485,19 @@ export class GameRoom {
       p.locked = false;
       p.ready = true;
     });
-    this.persistGameStart();
-    this.broadcast();
-    this.emitCountdown(Math.round(config.countdownMs / 1000));
+    this.persistStartPromise = this.persistGameStart();
     this.schedule(config.countdownMs, () => this.beginRound());
+    this.broadcast();
+    this.emitCountdown();
   }
 
-  private emitCountdown(seconds: number): void {
-    const endsAt = Date.now() + seconds * 1000;
+  private emitCountdown(): void {
+    if (!this.phaseEndsAt) return;
+    const now = Date.now();
     this.io.to(this.roomId).emit("game:countdown", {
-      seconds,
-      endsAt,
-      serverNow: Date.now(),
+      seconds: Math.max(0, Math.ceil((this.phaseEndsAt - now) / 1000)),
+      endsAt: this.phaseEndsAt,
+      serverNow: now,
     });
   }
 
@@ -506,10 +524,10 @@ export class GameRoom {
       p.locked = false;
     });
     const ms = choiceMs(this.settings.difficulty);
-    this.broadcast();
-    this.emitCountdown(Math.round(ms / 1000));
-    this.scheduleAILocks();
     this.schedule(ms, () => this.lockTimeExpired());
+    this.broadcast();
+    this.emitCountdown();
+    this.scheduleAILocks();
   }
 
   private scheduleAILocks(): void {
@@ -536,7 +554,7 @@ export class GameRoom {
       lastTarget: this.lastTarget,
       lastWinnerChoice: this.lastWinnerChoice,
       humanChoices: this.humanChoiceHistory,
-      myHistory: [],
+      myHistory: this.aiChoiceHistory.get(ai.id) ?? [],
       difficulty: this.settings.difficulty,
     });
   }
@@ -649,7 +667,15 @@ export class GameRoom {
     const winnerPlayer = this.players.find((p) => winners.winnerIds.includes(p.id));
     this.lastWinnerChoice = winnerPlayer?.choice ?? null;
     for (const p of this.players) {
-      if (!p.isAI && p.choice != null) this.humanChoiceHistory.push(p.choice);
+      if (p.choice != null) {
+        if (p.isAI) {
+          const hist = this.aiChoiceHistory.get(p.id) ?? [];
+          hist.push(p.choice);
+          this.aiChoiceHistory.set(p.id, hist.length > 50 ? hist.slice(-50) : hist);
+        } else {
+          this.humanChoiceHistory.push(p.choice);
+        }
+      }
     }
     // Cap history to prevent unbounded memory growth in long sessions
     if (this.humanChoiceHistory.length > 50) {
@@ -720,6 +746,10 @@ export class GameRoom {
   }
 
   private async persistGameEnd(over: GameOverPayload): Promise<void> {
+    if (this.persistStartPromise) {
+      await this.persistStartPromise.catch(() => {});
+      this.persistStartPromise = null;
+    }
     if (this.persistedGameId) {
       await completeGameRecord({
         gameId: this.persistedGameId,
@@ -749,9 +779,11 @@ export class GameRoom {
   }
 
   finishGame(): void {
+    if (this.status === "GAME_OVER") return;
     this.clearTimer();
     this.status = "GAME_OVER";
     this.phase = "GAME_OVER";
+    this.phaseEndsAt = null;
     const ranked = placementsFromScores(
       this.players.map((p) => ({
         id: p.id,
@@ -798,11 +830,15 @@ export class GameRoom {
       this.rematchVotes.clear();
       this.clearTimer();
       this.persistedGameId = null;
+      this.persistStartPromise = null;
       this.lastAverage = null;
       this.lastTarget = null;
       this.lastWinnerChoice = null;
+      this.humanChoiceHistory = [];
+      this.aiChoiceHistory.clear();
       this.status = "LOBBY";
       this.phase = "LOBBY";
+      this.phaseEndsAt = null;
       this.currentRound = 0;
       this.lastCalculation = null;
       this.players.forEach((pl) => {
@@ -869,6 +905,13 @@ export class GameRoom {
       yourPlayerId: you?.id ?? null,
       yourLocked: you?.locked ?? false,
       yourChoice: you?.choice ?? null,
+      lastCalculation:
+        this.phase === "CALCULATING" || this.phase === "RESULT" || this.phase === "ELIMINATION"
+          ? this.lastCalculation
+          : null,
+      rematchVotes: [...this.rematchVotes]
+        .map((uid) => this.findByUserId(uid)?.id)
+        .filter((id): id is string => Boolean(id)),
     };
   }
 
@@ -876,7 +919,6 @@ export class GameRoom {
     for (const p of this.players) {
       if (p.socketId) {
         this.io.to(p.socketId).emit("room:update", this.snapshot(p.userId));
-        this.io.to(p.socketId).emit("game:state", this.snapshot(p.userId));
       }
     }
   }

@@ -14,6 +14,17 @@ export default defineConfig({
       "@kod/shared": path.resolve(rootDir, "../shared/src/index.ts"),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          vendor: ["react", "react-dom", "react-router-dom"],
+          motion: ["framer-motion"],
+          socket: ["socket.io-client"],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

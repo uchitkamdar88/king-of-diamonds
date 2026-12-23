@@ -1,3 +1,4 @@
+import { Volume2, VolumeX } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArenaBackground } from "../components/ArenaBackground";
@@ -16,6 +17,7 @@ import { WinnerOverlay } from "../components/WinnerOverlay";
 import { useRequireAuth } from "../hooks/useAuth";
 import { useServerCountdown } from "../hooks/useServerCountdown";
 import { gameApi } from "../services/socket";
+import { sound } from "../services/sound";
 import { useAppStore } from "../stores/appStore";
 
 export function ArenaPage() {
@@ -32,12 +34,23 @@ export function ArenaPage() {
   const seconds = useServerCountdown();
   const [choice, setChoice] = useState(37);
   const [submitting, setSubmitting] = useState(false);
+  const [muted, setMuted] = useState(!sound.isEnabled());
 
   useEffect(() => {
-    if (!authLoading && connection === "connected" && !room) {
-      navigate("/lobby", { replace: true });
-    }
+    if (authLoading || connection !== "connected" || room) return;
+    const t = window.setTimeout(() => {
+      if (!useAppStore.getState().room) {
+        navigate("/lobby", { replace: true });
+      }
+    }, 600);
+    return () => window.clearTimeout(t);
   }, [room, authLoading, connection, navigate]);
+
+  const toggleSound = () => {
+    const next = !muted;
+    setMuted(next);
+    sound.setEnabled(!next);
+  };
 
   useEffect(() => {
     if (room?.status === "LOBBY" && room.phase === "LOBBY") {
@@ -82,6 +95,9 @@ export function ArenaPage() {
         <div className="relative z-10 mx-auto max-w-3xl px-4 py-10">
           <Leaderboard
             payload={gameOver}
+            rematchVoted={Boolean(room.yourPlayerId && room.rematchVotes?.includes(room.yourPlayerId))}
+            rematchCount={room.rematchVotes?.length ?? 0}
+            isHost={room.youAreHost}
             onRematch={async () => {
               const res = await gameApi.rematch();
               if (!res.ok) setNotice(res.error ?? "Rematch failed.");
@@ -113,6 +129,14 @@ export function ArenaPage() {
             <h1 className="text-lg font-semibold tracking-wide md:text-xl">King of Diamonds</h1>
           </div>
           <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={toggleSound}
+              aria-label={muted ? "Unmute sound effects" : "Mute sound effects"}
+              className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-300 transition hover:border-cyan-400/40 hover:text-cyan-200"
+            >
+              {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+            </button>
             <GamePhaseIndicator phase={room.phase} />
             <ConnectionIndicator />
           </div>

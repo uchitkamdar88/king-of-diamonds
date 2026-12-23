@@ -1,17 +1,37 @@
 import type { User } from "@prisma/client";
+import { config } from "../config/env.js";
 import { prisma } from "./prisma.js";
 
 const memory = new Map<string, User>();
 let dbAvailable: boolean | null = null;
+let dbCheckedAt = 0;
+const DB_RECHECK_MS = 30_000;
 
-export async function checkDatabase(): Promise<boolean> {
-  if (dbAvailable != null) return dbAvailable;
+export function isDatabaseConnected(): boolean {
+  return dbAvailable === true;
+}
+
+export async function checkDatabase(force = false): Promise<boolean> {
+  const now = Date.now();
+  if (!force && dbAvailable != null && (dbAvailable || now - dbCheckedAt < DB_RECHECK_MS)) {
+    return dbAvailable;
+  }
+  dbCheckedAt = now;
   try {
     await prisma.$queryRaw`SELECT 1`;
+    if (dbAvailable === false) {
+      console.log("[kod] PostgreSQL connection restored.");
+    }
     dbAvailable = true;
   } catch {
+    if (dbAvailable !== false) {
+      console.warn(
+        config.isProduction
+          ? "[kod] PostgreSQL unavailable in production."
+          : "[kod] PostgreSQL unavailable — using in-memory user/game store (stats will not persist).",
+      );
+    }
     dbAvailable = false;
-    console.warn("[kod] PostgreSQL unavailable — using in-memory user/game store (stats will not persist).");
   }
   return dbAvailable;
 }
@@ -53,9 +73,12 @@ export async function findUserById(id: string): Promise<User | null> {
       return await prisma.user.findUnique({ where: { id } });
     } catch (err) {
       console.error("[kod] findUserById error", err);
-      return null;
+      dbAvailable = false;
+      dbCheckedAt = Date.now();
+      if (config.isProduction) throw err;
     }
   }
+  if (config.isProduction) return null;
   return memory.get(id) ?? null;
 }
 
@@ -84,9 +107,14 @@ export async function upsertGoogleIdentity(payload: {
       });
     } catch (err) {
       console.error("[kod] upsertGoogleIdentity error", err);
-      // Fallback to memory if database operation fails
+      if (config.isProduction) throw err;
+      dbAvailable = false;
+      dbCheckedAt = Date.now();
       return memUser(payload);
     }
+  }
+  if (config.isProduction) {
+    throw new Error("Database unavailable.");
   }
   return memUser(payload);
 }
@@ -98,24 +126,30 @@ export async function applyGameStats(input: {
 }): Promise<void> {
   if (await checkDatabase()) {
     try {
-      const user = await prisma.user.findUnique({ where: { id: input.userId } });
-      if (!user) return;
-      const best = user.bestScore == null ? input.score : Math.max(user.bestScore, input.score);
-      await prisma.user.update({
-        where: { id: input.userId },
-        data: {
-          gamesPlayed: { increment: 1 },
-          gamesWon: { increment: input.isWin ? 1 : 0 },
-          totalWins: { increment: input.isWin ? 1 : 0 },
-          totalLosses: { increment: input.isWin ? 0 : 1 },
-          bestScore: best,
-        },
+      await prisma.$transaction(async (tx) => {
+        const user = await tx.user.findUnique({
+          where: { id: input.userId },
+          select: { id: true, bestScore: true },
+        });
+        if (!user) return;
+        const best = user.bestScore == null ? input.score : Math.max(user.bestScore, input.score);
+        await tx.user.update({
+          where: { id: input.userId },
+          data: {
+            gamesPlayed: { increment: 1 },
+            gamesWon: { increment: input.isWin ? 1 : 0 },
+            totalWins: { increment: input.isWin ? 1 : 0 },
+            totalLosses: { increment: input.isWin ? 0 : 1 },
+            bestScore: best,
+          },
+        });
       });
     } catch (err) {
       console.error("[kod] applyGameStats error", err);
     }
     return;
   }
+  if (config.isProduction) return;
   const user = memory.get(input.userId);
   if (!user) return;
   user.gamesPlayed += 1;
@@ -130,26 +164,48 @@ export async function applyGameStats(input: {
 }
 
 export async function listLeaderboard(take = 20) {
+  const safeTake = Math.min(Math.max(1, Math.floor(take)), 100);
   if (await checkDatabase()) {
     try {
       return await prisma.user.findMany({
+        select: {
+          id: true,
+          name: true,
+          avatar: true,
+          gamesPlayed: true,
+          gamesWon: true,
+          bestScore: true,
+        },
         orderBy: [{ gamesWon: "desc" }, { gamesPlayed: "desc" }],
-        take,
+        take: safeTake,
       });
     } catch (err) {
       console.error("[kod] listLeaderboard error", err);
+      if (config.isProduction) throw err;
     }
+  }
+  if (config.isProduction) {
+    throw new Error("Database unavailable.");
   }
   return [...memory.values()]
     .sort((a, b) => b.gamesWon - a.gamesWon || b.gamesPlayed - a.gamesPlayed)
-    .slice(0, take);
+    .slice(0, safeTake)
+    .map((u) => ({
+      id: u.id,
+      name: u.name,
+      avatar: u.avatar,
+      gamesPlayed: u.gamesPlayed,
+      gamesWon: u.gamesWon,
+      bestScore: u.bestScore,
+    }));
 }
 
 export async function createGameRecord(roomId: string) {
   if (!(await checkDatabase())) return null;
   try {
     return await prisma.game.create({ data: { roomId, status: "IN_PROGRESS" } });
-  } catch {
+  } catch (err) {
+    console.error("[kod] createGameRecord error", err);
     return null;
   }
 }
@@ -167,27 +223,27 @@ export async function completeGameRecord(input: {
 }) {
   if (!(await checkDatabase())) return;
   try {
-    await prisma.game.update({
-      where: { id: input.gameId },
-      data: {
-        endedAt: new Date(),
-        status: "COMPLETED",
-        winnerId: input.winnerId,
-      },
-    });
-    for (const row of input.placements) {
-      await prisma.gamePlayer.create({
+    await prisma.$transaction([
+      prisma.game.update({
+        where: { id: input.gameId },
         data: {
+          endedAt: new Date(),
+          status: "COMPLETED",
+          winnerId: input.winnerId,
+        },
+      }),
+      prisma.gamePlayer.createMany({
+        data: input.placements.map((row) => ({
           gameId: input.gameId,
           userId: row.userId,
           displayName: row.displayName,
           isAI: row.isAI,
           finalScore: row.finalScore,
           placement: row.placement,
-        },
-      });
-    }
-  } catch {
-    /* ignore persistence errors */
+        })),
+      }),
+    ]);
+  } catch (err) {
+    console.error("[kod] completeGameRecord error", err);
   }
 }

@@ -7,7 +7,8 @@ import { useAppStore } from "../stores/appStore";
 export function useAuthBootstrap() {
   const setUser = useAppStore((s) => s.setUser);
   const setAuthLoading = useAppStore((s) => s.setAuthLoading);
-  const user = useAppStore((s) => s.user);
+  const authLoading = useAppStore((s) => s.authLoading);
+  const userId = useAppStore((s) => s.user?.id ?? null);
 
   useEffect(() => {
     let cancelled = false;
@@ -30,9 +31,10 @@ export function useAuthBootstrap() {
   }, [setUser, setAuthLoading]);
 
   useEffect(() => {
-    if (user) connectSocket();
+    if (authLoading) return;
+    if (userId) connectSocket();
     else disconnectSocket();
-  }, [user]);
+  }, [authLoading, userId]);
 }
 
 export function useRequireAuth() {

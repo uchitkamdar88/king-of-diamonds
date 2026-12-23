@@ -13,6 +13,7 @@ export function MatchmakingPage() {
   const navigate = useNavigate();
   const matchmaking = useAppStore((s) => s.matchmaking);
   const room = useAppStore((s) => s.room);
+  const clearMatch = useAppStore((s) => s.clearMatch);
 
   useEffect(() => {
     if (!room) return;
@@ -23,7 +24,7 @@ export function MatchmakingPage() {
     if (room.status === "LOBBY") {
       navigate("/room", { replace: true });
     }
-  }, [room, navigate]);
+  }, [room?.status, navigate]);
 
   const found = matchmaking?.playersFound ?? room?.players.filter((p) => !p.isAI).length ?? 1;
   const max = matchmaking?.maxPlayers ?? 4;
@@ -66,6 +67,7 @@ export function MatchmakingPage() {
               variant="ghost"
               onClick={() => {
                 gameApi.cancelMatchmaking();
+                clearMatch();
                 navigate("/lobby");
               }}
             >

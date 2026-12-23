@@ -7,6 +7,7 @@ import {
   markDuplicates,
   newlyEliminated,
   placementsFromScores,
+  ruleForRound,
 } from "../game/engine.js";
 import { chooseAINumber } from "../ai/personalities.js";
 
@@ -137,5 +138,83 @@ describe("AI", () => {
     const n = chooseAINumber({ ...base, kind: "MIRROR" });
     expect(n).toBeGreaterThanOrEqual(0);
     expect(n).toBeLessThanOrEqual(100);
+  });
+
+  it("all AI personalities stay within [0, 100] across 100 rolls and all difficulties", () => {
+    for (const kind of ["RATIONAL", "CHAOTIC", "MIRROR"] as const) {
+      for (const difficulty of ["STANDARD", "HARD", "EXTREME"] as const) {
+        for (let i = 0; i < 100; i += 1) {
+          const n = chooseAINumber({ ...base, kind, difficulty });
+          expect(Number.isInteger(n)).toBe(true);
+          expect(n).toBeGreaterThanOrEqual(0);
+          expect(n).toBeLessThanOrEqual(100);
+        }
+      }
+    }
+  });
+});
+
+describe("rules and edge cases", () => {
+  it("assigns CLASSIC, DUPLICATE_PENALTY, PERFECT_TARGET, and KINGS_DECREE for 10-round game", () => {
+    expect(ruleForRound(1, 10).id).toBe("CLASSIC");
+    expect(ruleForRound(3, 10).multiplier).toBe(0.8);
+    expect(ruleForRound(4, 10).id).toBe("DUPLICATE_PENALTY");
+    expect(ruleForRound(7, 10).id).toBe("PERFECT_TARGET");
+    expect(ruleForRound(10, 10).id).toBe("KINGS_DECREE");
+    expect(ruleForRound(10, 10).multiplier).toBe(0.7);
+  });
+
+  it("always uses KINGS_DECREE on the final round for 5, 8, and 12 round games", () => {
+    for (const total of [5, 8, 12]) {
+      const rule = ruleForRound(total, total);
+      expect(rule.id).toBe("KINGS_DECREE");
+      expect(rule.multiplier).toBe(0.7);
+    }
+  });
+
+  it("handles all-duplicate rounds by marking all choices invalid and penalizing all active players", () => {
+    const resolved = markDuplicates(
+      [
+        { playerId: "a", choice: 50 },
+        { playerId: "b", choice: 50 },
+      ],
+      "DUPLICATE_PENALTY",
+    );
+    expect(resolved.every((r) => !r.valid)).toBe(true);
+    const result = determineWinners(resolved, 0, "DUPLICATE_PENALTY");
+    expect(result.winnerIds).toEqual([]);
+    const scores = applyRoundScores({ a: 0, b: 0 }, ["a", "b"], result.winnerIds);
+    expect(scores).toEqual({ a: -1, b: -1 });
+  });
+
+  it("breaks equidistant ties in favor of the lower numeric choice", () => {
+    const resolved = markDuplicates(
+      [
+        { playerId: "high", choice: 30 },
+        { playerId: "low", choice: 20 },
+      ],
+      "CLASSIC",
+    );
+    const result = determineWinners(resolved, 25, "CLASSIC");
+    expect(result.winnerIds).toEqual(["low"]);
+  });
+
+  it("breaks PERFECT_TARGET ties deterministically", () => {
+    const resolved = markDuplicates(
+      [
+        { playerId: "b", choice: 28 },
+        { playerId: "a", choice: 28 },
+      ],
+      "PERFECT_TARGET",
+    );
+    const result = determineWinners(resolved, 28, "PERFECT_TARGET");
+    expect(result.perfectHit).toBe(true);
+    expect(result.winnerIds).toEqual(["a"]);
+  });
+
+  it("does not re-report already eliminated players", () => {
+    const prev = { a: -10, b: -9 };
+    const next = { a: -11, b: -10 };
+    expect(newlyEliminated(prev, next, new Set(["a"]))).toEqual(["b"]);
   });
 });

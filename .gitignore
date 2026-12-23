@@ -16,3 +16,4 @@ server/dist
 shared/dist
 prisma/*.db
 prisma/*.db-journal
+*.tsbuildinfo

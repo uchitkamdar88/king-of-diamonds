@@ -96,6 +96,25 @@ export function authConfig(_req: Request, res: Response): void {
   });
 }
 
+function establishSession(req: Request, userId: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    req.session.regenerate((regenErr) => {
+      if (regenErr) {
+        reject(regenErr);
+        return;
+      }
+      req.session.userId = userId;
+      req.session.save((saveErr) => {
+        if (saveErr) {
+          reject(saveErr);
+          return;
+        }
+        resolve();
+      });
+    });
+  });
+}
+
 export async function googleCredentialLogin(req: Request, res: Response): Promise<void> {
   try {
     if (!config.googleClientId) {
@@ -112,15 +131,13 @@ export async function googleCredentialLogin(req: Request, res: Response): Promis
     }
     const identity = await verifyGoogleIdToken(token);
     const user = await upsertGoogleIdentity(identity);
-    req.session.userId = user.id;
-    req.session.save((err) => {
-      if (err) {
-        console.error("[auth] session save failed", err);
-        res.status(500).json({ error: "Your session could not be established.", code: "session" });
-        return;
-      }
+    try {
+      await establishSession(req, user.id);
       res.json({ user: toProfile(user) });
-    });
+    } catch (err) {
+      console.error("[auth] session save failed", err);
+      res.status(500).json({ error: "Your session could not be established.", code: "session" });
+    }
   } catch (err) {
     console.error("[auth] Google credential login failed", err);
     res.status(401).json({
@@ -183,15 +200,13 @@ export async function googleRedirectCallback(req: Request, res: Response): Promi
     }
     const identity = await verifyGoogleIdToken(tokens.id_token);
     const user = await upsertGoogleIdentity(identity);
-    req.session.userId = user.id;
-    req.session.save((err) => {
-      if (err) {
-        console.error("[auth] session save after Google callback failed", err);
-        res.redirect(clientLoginUrl({ error: "session" }));
-        return;
-      }
+    try {
+      await establishSession(req, user.id);
       res.redirect(clientCallbackUrl());
-    });
+    } catch (err) {
+      console.error("[auth] session save after Google callback failed", err);
+      res.redirect(clientLoginUrl({ error: "session" }));
+    }
   } catch (err) {
     console.error("[auth] Google redirect callback failed", err);
     const message = err instanceof Error ? err.message : "";
@@ -243,7 +258,7 @@ export function logout(req: Request, res: Response): void {
 
 export async function devLogin(req: Request, res: Response): Promise<void> {
   try {
-    if (!config.devAuth) {
+    if (!config.devAuth || config.isProduction) {
       res.status(403).json({ error: "Dev auth is disabled.", code: "dev_disabled" });
       return;
     }
@@ -252,17 +267,16 @@ export async function devLogin(req: Request, res: Response): Promise<void> {
     const user = await upsertGoogleIdentity({
       googleId,
       name: `Player ${slot}`,
-      email: `dev${slot}@kod.local`,
+      email: `dev${slot}@frolic.local`,
       avatar: null,
     });
-    req.session.userId = user.id;
-    req.session.save((err) => {
-      if (err) {
-        res.status(500).json({ error: "Your session could not be established.", code: "session" });
-        return;
-      }
+    try {
+      await establishSession(req, user.id);
       res.json({ user: toProfile(user) });
-    });
+    } catch (err) {
+      console.error("[auth] devLogin session save failed", err);
+      res.status(500).json({ error: "Your session could not be established.", code: "session" });
+    }
   } catch (err) {
     console.error("[auth] devLogin error", err);
     res.status(500).json({ error: "Dev login failed." });

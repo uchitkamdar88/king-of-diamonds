@@ -1,13 +1,14 @@
-services:
-  - type: web
-    name: king-of-diamonds-api
-    env: node
-    plan: free
-    buildCommand: npm install && npx prisma generate && npm run build -w shared && npm run build -w server
-    startCommand: npm run start -w server
-    healthCheckPath: /health
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: DEV_AUTH
-        value: "false"
+{
+  "$schema": "https://railway.app/railway.schema.json",
+  "build": {
+    "builder": "NIXPACKS",
+    "buildCommand": "npm install && npx prisma generate && npm run build -w shared && npm run build -w server"
+  },
+  "deploy": {
+    "startCommand": "npm run start -w server",
+    "healthcheckPath": "/health",
+    "healthcheckTimeout": 60,
+    "restartPolicyType": "ON_FAILURE",
+    "restartPolicyMaxRetries": 5
+  }
+}

@@ -1,19 +1,37 @@
-import { AnimatePresence, motion } from "framer-motion";
+import { Suspense, lazy } from "react";
+import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { NoticeToast } from "./components/NoticeToast";
 import { useAuthBootstrap } from "./hooks/useAuth";
-import { AuthCallbackPage } from "./pages/AuthCallbackPage";
-import { ArenaPage } from "./pages/ArenaPage";
-import { CreateRoomPage } from "./pages/CreateRoomPage";
 import { IntroPage } from "./pages/IntroPage";
-import { JoinRoomPage } from "./pages/JoinRoomPage";
-import { LobbyPage } from "./pages/LobbyPage";
-import { LoginPage } from "./pages/LoginPage";
-import { MatchmakingPage } from "./pages/MatchmakingPage";
-import { ProfilePage } from "./pages/ProfilePage";
-import { RoomLobbyPage } from "./pages/RoomLobbyPage";
-import { RulesPage } from "./pages/RulesPage";
 import { useAppStore } from "./stores/appStore";
+
+const RulesPage = lazy(() => import("./pages/RulesPage").then((m) => ({ default: m.RulesPage })));
+const LoginPage = lazy(() => import("./pages/LoginPage").then((m) => ({ default: m.LoginPage })));
+const AuthCallbackPage = lazy(() =>
+  import("./pages/AuthCallbackPage").then((m) => ({ default: m.AuthCallbackPage })),
+);
+const ProfilePage = lazy(() => import("./pages/ProfilePage").then((m) => ({ default: m.ProfilePage })));
+const LobbyPage = lazy(() => import("./pages/LobbyPage").then((m) => ({ default: m.LobbyPage })));
+const MatchmakingPage = lazy(() =>
+  import("./pages/MatchmakingPage").then((m) => ({ default: m.MatchmakingPage })),
+);
+const CreateRoomPage = lazy(() =>
+  import("./pages/CreateRoomPage").then((m) => ({ default: m.CreateRoomPage })),
+);
+const JoinRoomPage = lazy(() => import("./pages/JoinRoomPage").then((m) => ({ default: m.JoinRoomPage })));
+const RoomLobbyPage = lazy(() =>
+  import("./pages/RoomLobbyPage").then((m) => ({ default: m.RoomLobbyPage })),
+);
+const ArenaPage = lazy(() => import("./pages/ArenaPage").then((m) => ({ default: m.ArenaPage })));
+
+function LoadingFallback({ label = "Loading..." }: { label?: string }) {
+  return (
+    <div className="flex min-h-dvh items-center justify-center bg-slate-950 font-mono text-sm text-cyan-200">
+      {label}
+    </div>
+  );
+}
 
 export default function App() {
   useAuthBootstrap();
@@ -27,38 +45,38 @@ export default function App() {
     location.pathname === "/auth/callback";
 
   return (
-    <>
+    <MotionConfig reducedMotion="user">
       <AnimatePresence mode="wait">
         <motion.div
           key={location.pathname}
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -8 }}
-          transition={{ duration: 0.2 }}
+          transition={{ duration: 0.18 }}
         >
           {authLoading && !bootExempt ? (
-            <div className="flex min-h-dvh items-center justify-center bg-slate-950 font-mono text-cyan-200">
-              Synchronizing session...
-            </div>
+            <LoadingFallback label="Synchronizing session..." />
           ) : (
-            <Routes location={location}>
-              <Route path="/" element={<IntroPage />} />
-              <Route path="/rules" element={<RulesPage />} />
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/auth/callback" element={<AuthCallbackPage />} />
-              <Route path="/profile" element={<ProfilePage />} />
-              <Route path="/lobby" element={<LobbyPage />} />
-              <Route path="/matchmaking" element={<MatchmakingPage />} />
-              <Route path="/create" element={<CreateRoomPage />} />
-              <Route path="/join" element={<JoinRoomPage />} />
-              <Route path="/room" element={<RoomLobbyPage />} />
-              <Route path="/arena" element={<ArenaPage />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
+            <Suspense fallback={<LoadingFallback />}>
+              <Routes location={location}>
+                <Route path="/" element={<IntroPage />} />
+                <Route path="/rules" element={<RulesPage />} />
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/auth/callback" element={<AuthCallbackPage />} />
+                <Route path="/profile" element={<ProfilePage />} />
+                <Route path="/lobby" element={<LobbyPage />} />
+                <Route path="/matchmaking" element={<MatchmakingPage />} />
+                <Route path="/create" element={<CreateRoomPage />} />
+                <Route path="/join" element={<JoinRoomPage />} />
+                <Route path="/room" element={<RoomLobbyPage />} />
+                <Route path="/arena" element={<ArenaPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
           )}
         </motion.div>
       </AnimatePresence>
       <NoticeToast />
-    </>
+    </MotionConfig>
   );
 }

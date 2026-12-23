@@ -7,9 +7,15 @@ export class RoomManager {
   private codeIndex = new Map<string, string>();
   private userRoom = new Map<string, string>();
   private io: IO;
+  private onRoomDestroyed?: (roomId: string) => void;
 
-  constructor(io: IO) {
+  constructor(io: IO, onRoomDestroyed?: (roomId: string) => void) {
     this.io = io;
+    this.onRoomDestroyed = onRoomDestroyed;
+  }
+
+  setOnRoomDestroyed(cb: (roomId: string) => void): void {
+    this.onRoomDestroyed = cb;
   }
 
   get(roomId: string): GameRoom | undefined {
@@ -76,6 +82,15 @@ export class RoomManager {
         this.userRoom.delete(uid);
       }
     }
+    this.onRoomDestroyed?.(room.roomId);
+  }
+
+  stats(): { activeRooms: number; connectedPlayers: number } {
+    let connectedPlayers = 0;
+    for (const room of this.rooms.values()) {
+      connectedPlayers += room.connectedHumans().length;
+    }
+    return { activeRooms: this.rooms.size, connectedPlayers };
   }
 
   maybeGc(room: GameRoom): void {

@@ -6,10 +6,16 @@ export function Leaderboard({
   payload,
   onRematch,
   onLobby,
+  rematchVoted = false,
+  rematchCount = 0,
+  isHost = false,
 }: {
   payload: GameOverPayload;
   onRematch: () => void;
   onLobby: () => void;
+  rematchVoted?: boolean;
+  rematchCount?: number;
+  isHost?: boolean;
 }) {
   return (
     <GlassPanel glow="red" className="mx-auto max-w-xl p-6 md:p-10">
@@ -33,8 +39,15 @@ export function Leaderboard({
           </div>
         ))}
       </div>
+      {rematchCount > 0 && !isHost && (
+        <p className="mt-4 text-center font-mono text-xs text-cyan-300">
+          {rematchCount} player{rematchCount === 1 ? "" : "s"} ready for rematch
+        </p>
+      )}
       <div className="mt-8 grid gap-3 sm:grid-cols-2">
-        <NeonButton onClick={onRematch}>Play again</NeonButton>
+        <NeonButton disabled={rematchVoted && !isHost} onClick={onRematch}>
+          {isHost ? "Play again" : rematchVoted ? "Waiting for host..." : "Vote rematch"}
+        </NeonButton>
         <NeonButton variant="ghost" onClick={onLobby}>
           Return to lobby
         </NeonButton>

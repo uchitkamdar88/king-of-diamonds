@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArenaBackground } from "../components/ArenaBackground";
 import { ConnectionIndicator } from "../components/ConnectionIndicator";
@@ -17,6 +17,7 @@ export function RoomLobbyPage() {
   const room = useAppStore((s) => s.room);
   const setNotice = useAppStore((s) => s.setNotice);
   const clearMatch = useAppStore((s) => s.clearMatch);
+  const [starting, setStarting] = useState(false);
 
   useEffect(() => {
     if (!room) return;
@@ -24,7 +25,7 @@ export function RoomLobbyPage() {
       sound.play("GAME_START");
       navigate("/arena", { replace: true });
     }
-  }, [room, navigate]);
+  }, [room?.status, navigate]);
 
   if (!room) {
     return (
@@ -78,12 +79,18 @@ export function RoomLobbyPage() {
               {room.youAreHost && (
                 <NeonButton
                   full
+                  disabled={starting}
                   onClick={async () => {
-                    const res = await gameApi.startGame();
-                    if (!res.ok) setNotice(res.error ?? "Cannot start yet.");
+                    setStarting(true);
+                    try {
+                      const res = await gameApi.startGame();
+                      if (!res.ok) setNotice(res.error ?? "Cannot start yet.");
+                    } finally {
+                      setStarting(false);
+                    }
                   }}
                 >
-                  Start game
+                  {starting ? "Starting..." : "Start game"}
                 </NeonButton>
               )}
               <NeonButton

@@ -88,6 +88,8 @@ export interface RoomSnapshot {
   yourPlayerId: string | null;
   yourLocked: boolean;
   yourChoice: number | null;
+  lastCalculation?: CalculationPayload | null;
+  rematchVotes?: string[];
 }
 
 export interface CalculationPayload {

@@ -3,6 +3,7 @@ import type { ClientToServerEvents, RoomSettings, ServerToClientEvents } from "@
 import { toProfile } from "../auth/google.js";
 import { findUserById } from "../database/users.js";
 import type { Matchmaker } from "../matchmaking/matchmaker.js";
+import { RateLimiter } from "../middleware/rateLimit.js";
 import type { RoomManager } from "../rooms/manager.js";
 import type { IO } from "../rooms/room.js";
 
@@ -43,6 +44,11 @@ function parseRoomSettings(value: unknown): RoomSettings | null {
 }
 
 export function registerSockets(io: IO, rooms: RoomManager, matchmaker: Matchmaker): void {
+  const joinLimiter = new RateLimiter(10, 30_000);
+  const createLimiter = new RateLimiter(6, 60_000);
+  const choiceLimiter = new RateLimiter(15, 10_000);
+  const matchLimiter = new RateLimiter(10, 30_000);
+
   io.use(async (socket, next) => {
     try {
       const req = socket.request as { session?: { userId?: string } };
@@ -85,6 +91,10 @@ export function registerSockets(io: IO, rooms: RoomManager, matchmaker: Matchmak
 
     socket.on("room:create", (payload, ack) => {
       try {
+        if (!createLimiter.allow(user.id)) {
+          ack?.({ ok: false, error: "Too many room creations. Please wait." });
+          return;
+        }
         const settings = parseRoomSettings(payload?.settings);
         if (!settings) {
           ack?.({ ok: false, error: "Invalid room settings." });
@@ -115,6 +125,11 @@ export function registerSockets(io: IO, rooms: RoomManager, matchmaker: Matchmak
 
     socket.on("room:join", (payload, ack) => {
       try {
+        if (!joinLimiter.allow(user.id)) {
+          ack?.({ ok: false, error: "Too many join attempts. Please wait a moment." });
+          socket.emit("room:error", { code: "RATE_LIMITED", message: "Too many join attempts. Please wait a moment." });
+          return;
+        }
         if (!isRecord(payload) || typeof payload.roomCode !== "string") {
           ack?.({ ok: false, error: "Enter a valid 5-character room code." });
           socket.emit("room:error", { code: "INVALID_CODE", message: "Enter a valid 5-character room code." });
@@ -216,6 +231,10 @@ export function registerSockets(io: IO, rooms: RoomManager, matchmaker: Matchmak
 
     socket.on("choice:submit", (payload, ack) => {
       try {
+        if (!choiceLimiter.allow(user.id)) {
+          ack?.({ ok: false, error: "Too many submissions. Please slow down." });
+          return;
+        }
         const room = rooms.getByUser(user.id);
         if (!room) {
           ack?.({ ok: false, error: "You are not in a room." });
@@ -244,6 +263,10 @@ export function registerSockets(io: IO, rooms: RoomManager, matchmaker: Matchmak
 
     socket.on("matchmaking:join", (ack) => {
       try {
+        if (!matchLimiter.allow(user.id)) {
+          ack?.({ ok: false, error: "Too many matchmaking requests. Please wait." });
+          return;
+        }
         const result = matchmaker.enqueue({
           userId: user.id,
           name: user.name,

@@ -48,7 +48,30 @@ export const useAppStore = create<AppState>((set) => ({
   setUser: (user) => set({ user }),
   setAuthLoading: (authLoading) => set({ authLoading }),
   setConnection: (connection) => set({ connection }),
-  setRoom: (room) => set({ room }),
+  setRoom: (room) =>
+    set((s) => {
+      if (!room) return { room: null };
+      const next: Partial<AppState> = { room };
+      if (room.serverNow) {
+        next.serverOffset = room.serverNow - Date.now();
+      }
+      if (room.phase === "COUNTDOWN" || room.phase === "CHOOSING") {
+        next.countdownEndsAt = room.phaseEndsAt;
+        next.calculation = null;
+        next.elimination = null;
+      } else if (room.phase === "LOBBY" || room.phase === "GAME_OVER") {
+        next.countdownEndsAt = null;
+        if (room.phase === "LOBBY") {
+          next.calculation = null;
+          next.elimination = null;
+          next.gameOver = null;
+        }
+      }
+      if (room.lastCalculation && !s.calculation) {
+        next.calculation = room.lastCalculation;
+      }
+      return next;
+    }),
   setMatchmaking: (matchmaking) => set({ matchmaking }),
   setCalculation: (calculation) => set({ calculation }),
   setElimination: (elimination) => set({ elimination }),

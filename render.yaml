@@ -5,6 +5,7 @@ services:
     plan: starter
     buildCommand: npm install && npx prisma generate && npm run build -w shared && npm run build -w server
     startCommand: npm run start -w server
+    healthCheckPath: /health
     envVars:
       - key: NODE_ENV
         value: production
@@ -22,5 +23,15 @@ services:
         sync: false
       - key: MATCHMAKING_TIMEOUT_MS
         value: "20000"
+      - key: CHOICE_TIME_MS
+        value: "15000"
+      - key: RECONNECT_GRACE_MS
+        value: "30000"
+      - key: CALCULATION_DURATION_MS
+        value: "8000"
+      - key: ELIMINATION_DURATION_MS
+        value: "4500"
+      - key: RESULT_DURATION_MS
+        value: "5000"
       - key: DEV_AUTH
         value: "false"
