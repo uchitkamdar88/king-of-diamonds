@@ -20,6 +20,14 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     ...init,
   });
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!contentType.includes("application/json")) {
+    const err = new Error(
+      "Backend API returned a non-JSON response. Configure VITE_SERVER_URL to point to your deployed server.",
+    ) as Error & { code?: string };
+    err.code = "backend_misconfigured";
+    throw err;
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error((data as { error?: string }).error ?? "Request failed") as Error & {
